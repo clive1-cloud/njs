@@ -27,7 +27,7 @@ const ProductPrice = ({
         formatCurrency(price)
     ) : listPrice == 0 ?(
         <div className= {cn('text-lg align-super', className)}>
-            <span className='text-xs align-super'>₦</span>
+            <span className='text-xs align-super'>$</span>
             {intValue}
             <span className='text-xs align-super'>{floatValue}</span>
         </div>
@@ -45,7 +45,7 @@ const ProductPrice = ({
             <div   
                 className={`flex ${forListing && 'justify-center'} items-center gap-2`}>
                 <div className={cn('text-3xl', className)}>
-                    <span className='text-xs align-super'>₦</span>
+                    <span className='text-xs align-super'>$</span>
                     {intValue}
                     <span className='text-xs align-super'>{floatValue}</span>
                 </div>
@@ -59,7 +59,7 @@ const ProductPrice = ({
             <div className='flex justify-center gap-3'>
                 <div className='text-3xl text-orange-700'>-{discountpercent}%</div>
                 <div className={cn('text-3xl', className)}>
-                    <span className='text-xs align-super'>₦</span>
+                    <span className='text-xs align-super'>$</span>
                     {intValue}
                     <span className='text-xs align-super'>{floatValue}</span>
                 </div>

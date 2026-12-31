@@ -11,6 +11,9 @@ import { toSlug } from '@/lib/utils'
 import {Card, CardContent } from '@/components/ui/card'
 import BrowsingHistoryList from '@/components/shared/browsing-history-list'
 
+// Refresh the products on this page every hour
+export const revalidate = 3600
+
 export default async function page() {
   const categories = (await getAllCategories()).slice(0, 4)
   const newArrivals = await getProductsForCard({

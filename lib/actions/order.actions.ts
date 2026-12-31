@@ -13,9 +13,27 @@ import { revalidatePath } from 'next/cache'
 import User from '../db/models/user.model'
 import { DateRange } from 'react-day-picker'
 import Product from '../db/models/product.models'
+import { isValidObjectId } from 'mongoose'
+import { markOrderPaid } from '../order-payment'
+
+// Loads an order only for the customer who placed it, or for an admin
+async function findAllowedOrder(orderId: string) {
+  const session = await auth()
+  if (!session?.user?.id || !isValidObjectId(orderId)) return null
+  await connectToDatabase()
+  const order = await Order.findById(orderId)
+  if (!order) return null
+  const isOwner = String(order.user) === session.user.id
+  if (!isOwner && session.user.role !== 'Admin') return null
+  return order
+}
 
 // GET ORDERS
 export async function getOrderSummary(date: DateRange) {
+  const session = await auth()
+  if (session?.user?.role !== 'Admin') {
+    throw new Error('Admin permission required')
+  }
   await connectToDatabase()
 
   const ordersCount = await Order.countDocuments({
@@ -238,22 +256,12 @@ export const createOrder = async (clientSideCart: Cart) => {
     let userId = session.user.id
 
     if (!userId) {
-  console.log('Searching for email:', session.user.email)
-
-  // Check raw mongoose connection collections
-  const mongoose = require('mongoose')
-  const collections = await mongoose.connection.db.listCollections().toArray()
-  console.log('ALL COLLECTIONS:', collections.map((c: any) => c.name))
-
-  const allUsers = await User.find({}).select('email _id').limit(5)
-  console.log('Users in DB:', JSON.stringify(allUsers))
-
-  const dbUser = await User.findOne({ email: session.user.email }).select('_id')
-  if (!dbUser) throw new Error('User not found in database')
-  userId = dbUser._id.toString()
-}
-
-    console.log('RESOLVED USER ID:', userId)
+      const dbUser = await User.findOne({ email: session.user.email }).select(
+        '_id'
+      )
+      if (!dbUser) throw new Error('User not found in database')
+      userId = dbUser._id.toString()
+    }
 
     const createdOrder = await createOrderFromCart(clientSideCart, userId)
 
@@ -268,12 +276,41 @@ export const createOrder = async (clientSideCart: Cart) => {
   }
 }
 
-export const createOrderFromCart = async (
-  clientSideCart: Cart,
-  userId: string
-) => {
+// Not exported: every exported function in this file can be called from a browser
+const createOrderFromCart = async (clientSideCart: Cart, userId: string) => {
+  if (
+    clientSideCart.deliveryDateIndex !== undefined &&
+    !AVAILABLE_DELIVERY_DATES[clientSideCart.deliveryDateIndex]
+  ) {
+    throw new Error('Please choose a valid delivery date')
+  }
+
+  // Never trust prices from the browser: read them from the database
+  const products = await Product.find({
+    _id: { $in: clientSideCart.items.map((item) => item.product) },
+    isPublished: true,
+  })
+
+  const items = clientSideCart.items.map((item) => {
+    const product = products.find((p) => String(p._id) === item.product)
+    if (!product) throw new Error(`${item.name} is no longer available`)
+    // The same product can be in the cart in several sizes or colors
+    const wanted = clientSideCart.items
+      .filter((x) => x.product === item.product)
+      .reduce((sum, x) => sum + x.quantity, 0)
+    if (item.quantity < 1 || wanted > product.countInStock) {
+      throw new Error(`Not enough stock for ${product.name}`)
+    }
+    return {
+      ...item,
+      name: product.name,
+      price: product.price,
+      countInStock: product.countInStock,
+    }
+  })
+
   const calculatedCart = await calcDeliveryDateAndPrice({
-    items: clientSideCart.items,
+    items,
     ShippingAddress: clientSideCart.ShippingAddress,
     deliveryDateIndex: clientSideCart.deliveryDateIndex,
   })
@@ -281,19 +318,8 @@ export const createOrderFromCart = async (
   const cart = {
     ...clientSideCart,
     ...calculatedCart,
+    items,
   }
-
-  console.log('ORDER TO PARSE:', JSON.stringify({
-    user: userId,
-    itemsCount: cart.items?.length,
-    shippingAddress: cart.ShippingAddress,
-    paymentMethod: cart.paymentMethod,
-    itemsPrice: cart.itemsPrice,
-    shippingPrice: cart.shippingPrice,
-    taxPrice: cart.taxPrice,
-    totalPrice: cart.totalPrice,
-    expectedDeliveryDate: cart.expectedDeliveryDate,
-  }))
 
   const order = OrderInputSchema.parse({
     user: userId,
@@ -310,18 +336,17 @@ export const createOrderFromCart = async (
   return await Order.create(order)
 }
 
-export async function getOrderById(orderId: string): Promise<IOrder> {
-  await connectToDatabase()
-  const order = await Order.findById(orderId)
-  if (!order) throw new Error('Order not found')
+export async function getOrderById(orderId: string): Promise<IOrder | null> {
+  const order = await findAllowedOrder(orderId)
+  if (!order) return null
   return JSON.parse(JSON.stringify(order))
 }
 
 export async function createPayPalOrder(orderId: string) {
-  await connectToDatabase()
   try {
-    const order = await Order.findById(orderId)
+    const order = await findAllowedOrder(orderId)
     if (order) {
+      if (order.isPaid) throw new Error('This order is already paid')
       const paypalOrder = await paypal.createOrder(order.totalPrice)
       order.paymentResult = {
         _id: paypalOrder.id,
@@ -347,76 +372,60 @@ export async function approvePayPalOrder(
   orderId: string,
   data: { orderID: string }
 ) {
-  await connectToDatabase();
   try {
-    const order = await Order.findById(orderId).populate('user', 'email');
-    if (!order) throw new Error('Order not found');
+    const order = await findAllowedOrder(orderId)
+    if (!order) throw new Error('Order not found')
+    if (order.isPaid) throw new Error('This order is already paid')
 
     // Check the PayPal ID before any money is taken
     if (!order.paymentResult?._id || data.orderID !== order.paymentResult._id) {
-      throw new Error('PayPal order does not match this order');
+      throw new Error('PayPal order does not match this order')
     }
 
-    // 1. Capture the payment from PayPal
-    const captureData = await paypal.capturePayment(data.orderID);
-
-    // 2. DEBUG LOGS (Keep these for now)
-    console.log('--- PAYPAL SECURITY CHECK ---');
-    console.log('PayPal Sent ID:', captureData?.id);
-    console.log('DB Expected ID:', order.paymentResult?._id);
-    console.log('Payment Status:', captureData?.status);
-    console.log('-----------------------------');
-
-    // 3. Updated Security Validation
-    // The PayPal ID saved by createPayPalOrder must exist and match the captured one.
-    const isIdMismatch =
-      !order.paymentResult?._id || captureData.id !== order.paymentResult._id;
-
+    const captureData = await paypal.capturePayment(data.orderID)
     if (
       !captureData ||
-      isIdMismatch || 
+      captureData.id !== order.paymentResult._id ||
       captureData.status !== 'COMPLETED'
     ) {
       throw new Error(
-        `Payment verification failed. Status: ${captureData?.status}, Mismatch: ${!!isIdMismatch}`
-      );
+        `Payment verification failed. Status: ${captureData?.status}`
+      )
     }
 
-    // 4. Update the order object in memory
-    order.isPaid = true;
-    order.paidAt = new Date();
-    order.paymentResult = {
-      _id: captureData.id, // This is where the ID gets saved to the DB for the first time
+    const justPaid = await markOrderPaid(orderId, {
+      _id: captureData.id,
       status: captureData.status,
-      email_address: captureData.payer.email_address,
-      pricePaid: captureData.purchase_units[0]?.payments?.captures[0]?.amount?.value,
-    };
+      email_address: captureData.payer?.email_address ?? '',
+      pricePaid:
+        captureData.purchase_units[0]?.payments?.captures[0]?.amount?.value ??
+        '0',
+    })
 
-    // 5. Save all changes to the Database
-    await order.save();
-    console.log('✅ Order saved as paid in DB');
-
-    // 6. Email Logic (Wrapped in try/catch)
-    try {
-      const targetEmail = (order.user as any).email;
-      console.log('📧 Attempting to send email to:', targetEmail);
-      await sendPurchaseReceipt({ order });
-      console.log('🚀 sendPurchaseReceipt function finished');
-    } catch (emailErr) {
-      console.error('❌ Email failed but payment is safe:', emailErr);
+    if (justPaid) {
+      try {
+        const paidOrder = await Order.findById(orderId).populate(
+          'user',
+          'email'
+        )
+        if (paidOrder) await sendPurchaseReceipt({ order: paidOrder })
+      } catch (emailErr) {
+        console.error('Receipt email failed, but the payment is saved', emailErr)
+      }
     }
 
-    revalidatePath(`/account/orders/${orderId}`);
+    revalidatePath(`/account/orders/${orderId}`)
 
     return {
       success: true,
       message: 'Your order has been successfully paid by PayPal',
-    };
+    }
   } catch (err) {
-    console.error('❌ PayPal Approval Error:', err);
-    return { success: false, message: formatError(err) };
+    console.error('PayPal approval error', err)
+    return { success: false, message: formatError(err) }
   }
 }
+
 export const calcDeliveryDateAndPrice = async ({
   items,
   ShippingAddress,

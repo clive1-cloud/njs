@@ -46,7 +46,7 @@ export const toSlug = (text: string): string =>
 
 const CURRENCY_FORMATTER = new Intl.NumberFormat('en-US', {
   style: 'currency',
-  currency: 'NGN',
+  currency: 'USD',
   minimumFractionDigits: 2,
 })
 
