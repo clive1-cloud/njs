@@ -352,6 +352,11 @@ export async function approvePayPalOrder(
     const order = await Order.findById(orderId).populate('user', 'email');
     if (!order) throw new Error('Order not found');
 
+    // Check the PayPal ID before any money is taken
+    if (!order.paymentResult?._id || data.orderID !== order.paymentResult._id) {
+      throw new Error('PayPal order does not match this order');
+    }
+
     // 1. Capture the payment from PayPal
     const captureData = await paypal.capturePayment(data.orderID);
 
@@ -363,9 +368,9 @@ export async function approvePayPalOrder(
     console.log('-----------------------------');
 
     // 3. Updated Security Validation
-    // Logic: If there is ALREADY an ID in the DB, it MUST match the incoming PayPal ID.
-    // If there is no ID in the DB yet, we skip the mismatch check.
-    const isIdMismatch = order.paymentResult?._id && captureData.id !== order.paymentResult._id;
+    // The PayPal ID saved by createPayPalOrder must exist and match the captured one.
+    const isIdMismatch =
+      !order.paymentResult?._id || captureData.id !== order.paymentResult._id;
 
     if (
       !captureData ||
@@ -456,6 +461,7 @@ export const calcDeliveryDateAndPrice = async ({
         : deliveryDateIndex,
     itemsPrice,
     shippingPrice,
+    ShippingPrice: shippingPrice, // name used by the cart
     taxPrice,
     totalPrice,
     expectedDeliveryDate: new Date(

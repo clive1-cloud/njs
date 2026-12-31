@@ -2,7 +2,9 @@ import { NextRequest, NextResponse } from 'next/server'
 import Stripe from 'stripe'
 
 import { sendPurchaseReceipt } from '@/emails'
+import { connectToDatabase } from '@/lib/db'
 import Order from '@/lib/db/models/order.models'
+import '@/lib/db/models/user.model'
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY as string)
 
@@ -14,6 +16,7 @@ export async function POST(req: NextRequest) {
   )
 
   if (event.type === 'charge.succeeded') {
+    await connectToDatabase()
     const charge = event.data.object
     const orderId = charge.metadata.orderId
     const email = charge.billing_details.email

@@ -32,7 +32,7 @@ export const AVAILABLE_PAYMENT_METHODS = [
 
   },
   {
-    name: 'Cash on delivery',
+    name: 'Cash On Delivery',
     commission: 0,
     isDefault: false,
   },

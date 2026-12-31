@@ -53,7 +53,7 @@ export const ProductInputSchema = z.object({
     .int()
     .nonnegative('Number of reviews must be a non-negative integer'),
   ratingDistribution: z
-    .array(z.object({ rating: z.number, count: z.number() }))
+    .array(z.object({ rating: z.number(), count: z.number() }))
     .max(5),
   reviews: z.array(ReviewInputSchema).default([]),
   numSales: z.coerce

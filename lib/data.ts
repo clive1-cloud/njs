@@ -359,7 +359,7 @@ const products: IProductInput[] = [
     ),
     category: 'T-Shirts',
     brand: 'Jerzees',
-    images: ['/images/t-Shirts09.jpg', '/images/t-Shirts10.jpg'],
+    images: ['/images/t-shirts09.jpg', '/images/t-shirts10.jpg'],
     tags: ['todays-deal'],
     isPublished: true,
     price: 26.95,
